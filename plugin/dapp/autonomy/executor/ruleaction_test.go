@@ -22,9 +22,11 @@ import (
 const (
 	testBoardApproveRatio  int32 = 60
 	testPubOpposeRatio     int32 = 35
-	testProposalAmount           = minProposalAmount * 2
-	testLargeProjectAmount       = minLargeProjectAmount * 2
+	testProposalAmount           = minProposalAmount * types.DefaultCoinPrecision * 2
+	testLargeProjectAmount       = minLargeProjectAmount * 2 * types.DefaultCoinPrecision
 	testPublicPeriod             = minPublicPeriod
+	testPubAttendRatio     int32 = maxPubAttendRatio
+	testPubApproveRatio    int32 = minPubApproveRatio
 )
 
 func TestPropRule(t *testing.T) {
@@ -39,9 +41,11 @@ func TestPropRule(t *testing.T) {
 			RuleCfg: &auty.RuleConfig{
 				BoardApproveRatio:  maxBoardApproveRatio,
 				PubOpposeRatio:     maxPubOpposeRatio,
-				ProposalAmount:     maxProposalAmount,
-				LargeProjectAmount: maxLargeProjectAmount,
+				ProposalAmount:     maxProposalAmount * types.DefaultCoinPrecision,
+				LargeProjectAmount: maxLargeProjectAmount * types.DefaultCoinPrecision,
 				PublicPeriod:       maxPublicPeriod,
+				PubAttendRatio:     maxPubAttendRatio,
+				PubApproveRatio:    maxPubApproveRatio,
 			},
 			StartBlockHeight: env.blockHeight + 5,
 			EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -50,9 +54,11 @@ func TestPropRule(t *testing.T) {
 			RuleCfg: &auty.RuleConfig{
 				BoardApproveRatio:  minBoardApproveRatio,
 				PubOpposeRatio:     minPubOpposeRatio,
-				ProposalAmount:     minProposalAmount,
-				LargeProjectAmount: minLargeProjectAmount,
+				ProposalAmount:     minProposalAmount * types.DefaultCoinPrecision,
+				LargeProjectAmount: minLargeProjectAmount * types.DefaultCoinPrecision,
 				PublicPeriod:       minPublicPeriod,
+				PubAttendRatio:     minPubAttendRatio,
+				PubApproveRatio:    minPubApproveRatio,
 			},
 			StartBlockHeight: env.blockHeight + 5,
 			EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -61,9 +67,11 @@ func TestPropRule(t *testing.T) {
 			RuleCfg: &auty.RuleConfig{
 				BoardApproveRatio:  minBoardApproveRatio - 1,
 				PubOpposeRatio:     minPubOpposeRatio - 1,
-				ProposalAmount:     minProposalAmount - 1,
-				LargeProjectAmount: minLargeProjectAmount - 1,
+				ProposalAmount:     minProposalAmount*types.DefaultCoinPrecision - 1,
+				LargeProjectAmount: minLargeProjectAmount*types.DefaultCoinPrecision - 1,
 				PublicPeriod:       minPublicPeriod - 1,
+				PubAttendRatio:     minPubAttendRatio - 1,
+				PubApproveRatio:    minPubApproveRatio - 1,
 			},
 			StartBlockHeight: env.blockHeight + 5,
 			EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -72,9 +80,11 @@ func TestPropRule(t *testing.T) {
 			RuleCfg: &auty.RuleConfig{
 				BoardApproveRatio:  maxBoardApproveRatio + 1,
 				PubOpposeRatio:     maxPubOpposeRatio + 1,
-				ProposalAmount:     maxProposalAmount + 1,
-				LargeProjectAmount: maxLargeProjectAmount + 1,
+				ProposalAmount:     maxProposalAmount*types.DefaultCoinPrecision + 1,
+				LargeProjectAmount: maxLargeProjectAmount*types.DefaultCoinPrecision + 1,
 				PublicPeriod:       maxPublicPeriod + 1,
+				PubAttendRatio:     maxPubAttendRatio + 1,
+				PubApproveRatio:    maxPubApproveRatio + 1,
 			},
 			StartBlockHeight: env.blockHeight + 5,
 			EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -83,9 +93,11 @@ func TestPropRule(t *testing.T) {
 			RuleCfg: &auty.RuleConfig{
 				BoardApproveRatio:  1,
 				PubOpposeRatio:     minPubOpposeRatio + 1,
-				ProposalAmount:     minProposalAmount + 1,
-				LargeProjectAmount: minLargeProjectAmount + 1,
+				ProposalAmount:     minProposalAmount*types.DefaultCoinPrecision + 1,
+				LargeProjectAmount: minLargeProjectAmount*types.DefaultCoinPrecision + 1,
 				PublicPeriod:       minPublicPeriod + 1,
+				PubAttendRatio:     minPubAttendRatio + 1,
+				PubApproveRatio:    minPubApproveRatio + 1,
 			},
 			StartBlockHeight: env.blockHeight + 5,
 			EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -147,6 +159,8 @@ func testPropRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB dbm.K
 			ProposalAmount:     testProposalAmount,
 			LargeProjectAmount: testLargeProjectAmount,
 			PublicPeriod:       testPublicPeriod,
+			PubAttendRatio:     testPubAttendRatio,
+			PubApproveRatio:    testPubApproveRatio,
 		},
 		StartBlockHeight: env.blockHeight + 5,
 		EndBlockHeight:   env.blockHeight + startEndBlockPeriod + 10,
@@ -157,23 +171,23 @@ func testPropRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB dbm.K
 	assert.NoError(t, err)
 
 	exec.SetEnv(env.blockHeight, env.blockTime, env.difficulty)
-	receipt, err := exec.Exec(pbtx, int(1))
+	receipt, err := exec.Exec(pbtx, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, receipt)
 
 	if save {
 		for _, kv := range receipt.KV {
-			stateDB.Set(kv.Key, kv.Value)
+			_ = stateDB.Set(kv.Key, kv.Value)
 		}
 	}
 
 	receiptData := &types.ReceiptData{Ty: receipt.Ty, Logs: receipt.Logs}
-	set, err := exec.ExecLocal(pbtx, receiptData, int(1))
+	set, err := exec.ExecLocal(pbtx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	if save {
 		for _, kv := range set.KV {
-			kvdb.Set(kv.Key, kv.Value)
+			_ = kvdb.Set(kv.Key, kv.Value)
 		}
 	}
 
@@ -185,8 +199,8 @@ func testPropRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB dbm.K
 	// check
 	accCoin := account.NewCoinsAccount(chainTestCfg)
 	accCoin.SetDB(stateDB)
-	account := accCoin.LoadExecAccount(AddrA, autonomyAddr)
-	assert.Equal(t, proposalAmount, account.Frozen)
+	accountAddr := accCoin.LoadExecAccount(AddrA, autonomyAddr)
+	assert.Equal(t, proposalAmount*types.DefaultCoinPrecision, accountAddr.Frozen)
 }
 
 func propRuleTx(parm *auty.ProposalRule) (*types.Transaction, error) {
@@ -210,33 +224,33 @@ func revokeProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB
 	rtx, err = signTx(rtx, PrivKeyA)
 	assert.NoError(t, err)
 	exec.SetEnv(env.blockHeight, env.blockTime, env.difficulty)
-	receipt, err := exec.Exec(rtx, int(1))
+	receipt, err := exec.Exec(rtx, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, receipt)
 	if save {
 		for _, kv := range receipt.KV {
-			stateDB.Set(kv.Key, kv.Value)
+			_ = stateDB.Set(kv.Key, kv.Value)
 		}
 	}
 
 	receiptData := &types.ReceiptData{Ty: receipt.Ty, Logs: receipt.Logs}
-	set, err := exec.ExecLocal(rtx, receiptData, int(1))
+	set, err := exec.ExecLocal(rtx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	if save {
 		for _, kv := range set.KV {
-			kvdb.Set(kv.Key, kv.Value)
+			_ = kvdb.Set(kv.Key, kv.Value)
 		}
 	}
 	// del
-	set, err = exec.ExecDelLocal(rtx, receiptData, int(1))
+	set, err = exec.ExecDelLocal(rtx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	// check
 	accCoin := account.NewCoinsAccount(chainTestCfg)
 	accCoin.SetDB(stateDB)
-	account := accCoin.LoadExecAccount(AddrA, autonomyAddr)
-	assert.Equal(t, int64(0), account.Frozen)
+	accountAddr := accCoin.LoadExecAccount(AddrA, autonomyAddr)
+	assert.Equal(t, int64(0), accountAddr.Frozen)
 	// check rule
 	au := newTestAutonomy()
 	au.SetStateDB(stateDB)
@@ -246,8 +260,8 @@ func revokeProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB
 	assert.NoError(t, err)
 	assert.Equal(t, rule.BoardApproveRatio, boardApproveRatio)
 	assert.Equal(t, rule.PubOpposeRatio, pubOpposeRatio)
-	assert.Equal(t, rule.ProposalAmount, proposalAmount)
-	assert.Equal(t, rule.LargeProjectAmount, largeProjectAmount)
+	assert.Equal(t, rule.ProposalAmount, proposalAmount*types.DefaultCoinPrecision)
+	assert.Equal(t, rule.LargeProjectAmount, largeProjectAmount*types.DefaultCoinPrecision)
 	assert.Equal(t, rule.PublicPeriod, publicPeriod)
 }
 
@@ -304,8 +318,12 @@ func voteProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB d
 	for i, record := range records {
 		opt := &auty.VoteProposalRule{
 			ProposalID: proposalID,
-			Approve:    record.appr,
 			OriginAddr: record.origin,
+		}
+		if record.appr {
+			opt.Vote = auty.AutonomyVoteOption_APPROVE
+		} else {
+			opt.Vote = auty.AutonomyVoteOption_OPPOSE
 		}
 		tx, err := voteProposalRuleTx(opt)
 		assert.NoError(t, err)
@@ -314,25 +332,25 @@ func voteProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB d
 		// 设定当前高度为投票高度
 		exec.SetEnv(env.startHeight, env.blockTime, env.difficulty)
 
-		receipt, err := exec.Exec(tx, int(1))
+		receipt, err := exec.Exec(tx, 1)
 		assert.NoError(t, err)
 		assert.NotNil(t, receipt)
 		if save {
 			for _, kv := range receipt.KV {
-				stateDB.Set(kv.Key, kv.Value)
+				_ = stateDB.Set(kv.Key, kv.Value)
 			}
 		}
 		receiptData := &types.ReceiptData{Ty: receipt.Ty, Logs: receipt.Logs}
-		set, err := exec.ExecLocal(tx, receiptData, int(1))
+		set, err := exec.ExecLocal(tx, receiptData, 1)
 		assert.NoError(t, err)
 		assert.NotNil(t, set)
 		if save {
 			for _, kv := range set.KV {
-				kvdb.Set(kv.Key, kv.Value)
+				_ = kvdb.Set(kv.Key, kv.Value)
 			}
 		}
 		// del
-		set, err = exec.ExecDelLocal(tx, receiptData, int(1))
+		set, err = exec.ExecDelLocal(tx, receiptData, 1)
 		assert.NoError(t, err)
 		assert.NotNil(t, set)
 
@@ -354,10 +372,10 @@ func voteProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB d
 	// balance
 	accCoin := account.NewCoinsAccount(chainTestCfg)
 	accCoin.SetDB(stateDB)
-	account := accCoin.LoadExecAccount(AddrA, autonomyAddr)
-	assert.Equal(t, int64(0), account.Frozen)
-	account = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
-	assert.Equal(t, proposalAmount, account.Balance)
+	accountAddr := accCoin.LoadExecAccount(AddrA, autonomyAddr)
+	assert.Equal(t, int64(0), accountAddr.Frozen)
+	accountAddr = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
+	assert.Equal(t, proposalAmount*types.DefaultCoinPrecision, accountAddr.Balance)
 	// status
 	value, err := stateDB.Get(propRuleID(proposalID))
 	assert.NoError(t, err)
@@ -379,6 +397,8 @@ func voteProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stateDB d
 	assert.Equal(t, rule.ProposalAmount, testProposalAmount)
 	assert.Equal(t, rule.LargeProjectAmount, testLargeProjectAmount)
 	assert.Equal(t, rule.PublicPeriod, testPublicPeriod)
+	assert.Equal(t, rule.PubAttendRatio, testPubAttendRatio)
+	assert.Equal(t, rule.PubApproveRatio, testPubApproveRatio)
 }
 
 func voteProposalRuleTx(parm *auty.VoteProposalRule) (*types.Transaction, error) {
@@ -419,35 +439,35 @@ func terminateProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stat
 	tx, err = signTx(tx, PrivKeyA)
 	assert.NoError(t, err)
 	exec.SetEnv(env.endHeight+1, env.blockTime, env.difficulty)
-	receipt, err := exec.Exec(tx, int(1))
+	receipt, err := exec.Exec(tx, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, receipt)
 	if save {
 		for _, kv := range receipt.KV {
-			stateDB.Set(kv.Key, kv.Value)
+			_ = stateDB.Set(kv.Key, kv.Value)
 		}
 	}
 
 	receiptData := &types.ReceiptData{Ty: receipt.Ty, Logs: receipt.Logs}
-	set, err := exec.ExecLocal(tx, receiptData, int(1))
+	set, err := exec.ExecLocal(tx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	if save {
 		for _, kv := range set.KV {
-			kvdb.Set(kv.Key, kv.Value)
+			_ = kvdb.Set(kv.Key, kv.Value)
 		}
 	}
 	// del
-	set, err = exec.ExecDelLocal(tx, receiptData, int(1))
+	set, err = exec.ExecDelLocal(tx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	// check
 	accCoin := account.NewCoinsAccount(chainTestCfg)
 	accCoin.SetDB(stateDB)
-	account := accCoin.LoadExecAccount(AddrA, autonomyAddr)
-	assert.Equal(t, int64(0), account.Frozen)
-	account = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
-	assert.Equal(t, proposalAmount, account.Balance)
+	accountAddr := accCoin.LoadExecAccount(AddrA, autonomyAddr)
+	assert.Equal(t, int64(0), accountAddr.Frozen)
+	accountAddr = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
+	assert.Equal(t, proposalAmount*types.DefaultCoinPrecision, accountAddr.Balance)
 
 	// check rule
 	au := newTestAutonomy()
@@ -458,8 +478,8 @@ func terminateProposalRule(t *testing.T, env *ExecEnv, exec drivers.Driver, stat
 	assert.NoError(t, err)
 	assert.Equal(t, rule.BoardApproveRatio, boardApproveRatio)
 	assert.Equal(t, rule.PubOpposeRatio, pubOpposeRatio)
-	assert.Equal(t, rule.ProposalAmount, proposalAmount)
-	assert.Equal(t, rule.LargeProjectAmount, largeProjectAmount)
+	assert.Equal(t, rule.ProposalAmount, proposalAmount*types.DefaultCoinPrecision)
+	assert.Equal(t, rule.LargeProjectAmount, largeProjectAmount*types.DefaultCoinPrecision)
 	assert.Equal(t, rule.PublicPeriod, publicPeriod)
 }
 
@@ -524,14 +544,16 @@ func TestCopyAutonomyProposalRule(t *testing.T) {
 }
 
 func TestUpgradeRule(t *testing.T) {
-	new := upgradeRule(nil, &auty.RuleConfig{})
-	assert.Nil(t, new)
+	newRule := upgradeRule(nil, &auty.RuleConfig{})
+	assert.Nil(t, newRule)
 	cur := &auty.RuleConfig{
 		BoardApproveRatio:  2,
 		PubOpposeRatio:     3,
 		ProposalAmount:     4,
 		LargeProjectAmount: 5,
 		PublicPeriod:       6,
+		PubAttendRatio:     7,
+		PubApproveRatio:    8,
 	}
 	modify := &auty.RuleConfig{
 		BoardApproveRatio:  -1,
@@ -539,14 +561,18 @@ func TestUpgradeRule(t *testing.T) {
 		ProposalAmount:     -1,
 		LargeProjectAmount: 0,
 		PublicPeriod:       0,
+		PubAttendRatio:     -1,
+		PubApproveRatio:    0,
 	}
-	new = upgradeRule(cur, modify)
-	assert.NotNil(t, new)
-	assert.Equal(t, new.BoardApproveRatio, cur.BoardApproveRatio)
-	assert.Equal(t, new.PubOpposeRatio, cur.PubOpposeRatio)
-	assert.Equal(t, new.ProposalAmount, cur.ProposalAmount)
-	assert.Equal(t, new.LargeProjectAmount, cur.LargeProjectAmount)
-	assert.Equal(t, new.PublicPeriod, cur.PublicPeriod)
+	newRule = upgradeRule(cur, modify)
+	assert.NotNil(t, newRule)
+	assert.Equal(t, newRule.BoardApproveRatio, cur.BoardApproveRatio)
+	assert.Equal(t, newRule.PubOpposeRatio, cur.PubOpposeRatio)
+	assert.Equal(t, newRule.ProposalAmount, cur.ProposalAmount)
+	assert.Equal(t, newRule.LargeProjectAmount, cur.LargeProjectAmount)
+	assert.Equal(t, newRule.PublicPeriod, cur.PublicPeriod)
+	assert.Equal(t, newRule.PubAttendRatio, cur.PubAttendRatio)
+	assert.Equal(t, newRule.PubApproveRatio, cur.PubApproveRatio)
 
 	modify = &auty.RuleConfig{
 		BoardApproveRatio:  20,
@@ -554,21 +580,25 @@ func TestUpgradeRule(t *testing.T) {
 		ProposalAmount:     40,
 		LargeProjectAmount: 50,
 		PublicPeriod:       60,
+		PubAttendRatio:     70,
+		PubApproveRatio:    80,
 	}
-	new = upgradeRule(cur, modify)
-	assert.NotNil(t, new)
-	assert.Equal(t, new.BoardApproveRatio, modify.BoardApproveRatio)
-	assert.Equal(t, new.PubOpposeRatio, modify.PubOpposeRatio)
-	assert.Equal(t, new.ProposalAmount, modify.ProposalAmount)
-	assert.Equal(t, new.LargeProjectAmount, modify.LargeProjectAmount)
-	assert.Equal(t, new.PublicPeriod, modify.PublicPeriod)
+	newRule = upgradeRule(cur, modify)
+	assert.NotNil(t, newRule)
+	assert.Equal(t, newRule.BoardApproveRatio, modify.BoardApproveRatio)
+	assert.Equal(t, newRule.PubOpposeRatio, modify.PubOpposeRatio)
+	assert.Equal(t, newRule.ProposalAmount, modify.ProposalAmount)
+	assert.Equal(t, newRule.LargeProjectAmount, modify.LargeProjectAmount)
+	assert.Equal(t, newRule.PublicPeriod, modify.PublicPeriod)
+	assert.Equal(t, newRule.PubAttendRatio, modify.PubAttendRatio)
+	assert.Equal(t, newRule.PubApproveRatio, modify.PubApproveRatio)
 }
 
 func TestTransfer(t *testing.T) {
 	env, exec, stateDB, _ := InitEnv()
 
 	opt1 := &auty.TransferFund{
-		Amount: types.Coin * 190,
+		Amount: types.DefaultCoinPrecision * 190,
 	}
 	pbtx, err := transferFundTx(opt1)
 	assert.NoError(t, err)
@@ -576,20 +606,20 @@ func TestTransfer(t *testing.T) {
 	assert.NoError(t, err)
 
 	exec.SetEnv(env.blockHeight, env.blockTime, env.difficulty)
-	receipt, err := exec.Exec(pbtx, int(1))
+	receipt, err := exec.Exec(pbtx, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, receipt)
 
 	for _, kv := range receipt.KV {
-		stateDB.Set(kv.Key, kv.Value)
+		_ = stateDB.Set(kv.Key, kv.Value)
 	}
 	// check
 	accCoin := account.NewCoinsAccount(chainTestCfg)
 	accCoin.SetDB(stateDB)
-	account := accCoin.LoadExecAccount(AddrA, autonomyAddr)
-	assert.Equal(t, total-types.Coin*190, account.Balance)
-	account = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
-	assert.Equal(t, types.Coin*190, account.Balance)
+	accountAddr := accCoin.LoadExecAccount(AddrA, autonomyAddr)
+	assert.Equal(t, total-types.DefaultCoinPrecision*190, accountAddr.Balance)
+	accountAddr = accCoin.LoadExecAccount(autonomyAddr, autonomyAddr)
+	assert.Equal(t, types.DefaultCoinPrecision*190, accountAddr.Balance)
 }
 
 func transferFundTx(parm *auty.TransferFund) (*types.Transaction, error) {
@@ -620,20 +650,20 @@ func TestComment(t *testing.T) {
 	assert.NoError(t, err)
 
 	exec.SetEnv(env.blockHeight, env.blockTime, env.difficulty)
-	receipt, err := exec.Exec(pbtx, int(1))
+	receipt, err := exec.Exec(pbtx, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, receipt)
 
 	for _, kv := range receipt.KV {
-		stateDB.Set(kv.Key, kv.Value)
+		_ = stateDB.Set(kv.Key, kv.Value)
 	}
 
 	receiptData := &types.ReceiptData{Ty: receipt.Ty, Logs: receipt.Logs}
-	set, err := exec.ExecLocal(pbtx, receiptData, int(1))
+	set, err := exec.ExecLocal(pbtx, receiptData, 1)
 	assert.NoError(t, err)
 	assert.NotNil(t, set)
 	for _, kv := range set.KV {
-		kvdb.Set(kv.Key, kv.Value)
+		_ = kvdb.Set(kv.Key, kv.Value)
 	}
 
 	// check

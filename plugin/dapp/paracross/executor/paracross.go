@@ -194,7 +194,7 @@ func (c *Paracross) udpateLocalParaTxs(paraTitle string, paraHeight int64, cross
 }
 
 func (c *Paracross) getAssetTransferInfo(tx *types.Transaction, coinToken string, isWithdraw bool) (*pt.ParacrossAsset, error) {
-	exec := "coins"
+	exec := c.GetAPI().GetConfig().GetCoinExec()
 	symbol := types.BTY
 	if coinToken != "" {
 		exec = "token"
@@ -223,7 +223,7 @@ func (c *Paracross) getCrossAssetTransferInfo(payload *pt.CrossAssetTransfer, tx
 	symbol := payload.AssetSymbol
 	if payload.AssetSymbol == "" {
 		symbol = types.BTY
-		exec = "coins"
+		exec = c.GetAPI().GetConfig().GetCoinExec()
 	}
 
 	amount, err := tx.Amount()
@@ -352,6 +352,11 @@ func (c *Paracross) allow(tx *types.Transaction, index int) error {
 		}
 		if cfg.IsDappFork(c.GetHeight(), pt.ParaX, pt.ForkParaAssetTransferRbk) {
 			if payload.Ty == pt.ParacrossActionCrossAssetTransfer {
+				return nil
+			}
+		}
+		if cfg.IsDappFork(c.GetHeight(), pt.ParaX, pt.ForkParaSupervision) {
+			if payload.Ty == pt.ParacrossActionSupervisionNodeConfig {
 				return nil
 			}
 		}

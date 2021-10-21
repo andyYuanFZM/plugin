@@ -31,6 +31,9 @@ NODE4="${1}_chain30_1"
 NODE5="${1}_chain29_1"
 CLI5="docker exec ${NODE5} /root/chain33-cli"
 
+# shellcheck disable=SC2034
+NODE6="${1}_chain28_1"
+
 containers=("${NODE1}" "${NODE2}" "${NODE3}" "${NODE4}")
 export COMPOSE_PROJECT_NAME="$1"
 ## global config ###
@@ -89,6 +92,10 @@ function base_init() {
     sed -i $sedfix 's/^targetTimePerBlock=.*/targetTimePerBlock=1/g' chain33.toml
     sed -i $sedfix 's/^targetTimespan=.*/targetTimespan=10000000/g' chain33.toml
     sed -i $sedfix 's/^isLevelFee=.*/isLevelFee=false/g' chain33.toml
+    #新ticket 只冻结60s 测试目的
+    sed -i $sedfix 's/^ticketFrozenTime = 43200/ticketFrozenTime = 60/g' chain33.toml
+    sed -i $sedfix 's/^ticketWithdrawTime = 172800/ticketWithdrawTime = 1000/g' chain33.toml
+    sed -i $sedfix 's/^ticketMinerWaitTime = 7200/ticketMinerWaitTime = 600/g' chain33.toml
 
     # p2p
     sed -i $sedfix '0,/^seeds=.*/s//seeds=["chain33:13802","chain32:13802","chain31:13802"]/g' chain33.toml
@@ -97,6 +104,7 @@ function base_init() {
     sed -i $sedfix 's/^isSeed=.*/isSeed=true/g' chain33.toml
     sed -i $sedfix 's/^innerSeedEnable=.*/innerSeedEnable=false/g' chain33.toml
     sed -i $sedfix 's/^useGithub=.*/useGithub=false/g' chain33.toml
+    sed -i $sedfix 's/^disableShard=false/disableShard=true/g' chain33.toml
 
     # rpc
     sed -i $sedfix 's/^jrpcBindAddr=.*/jrpcBindAddr="0.0.0.0:8801"/g' chain33.toml
@@ -119,10 +127,6 @@ function base_init() {
 
     #relay genesis
     sed -i $sedfix 's/^genesis="12qyocayNF7.*/genesis="1G5Cjy8LuQex2fuYv3gzb7B8MxAnxLEqt3"/g' chain33.toml
-
-    #autonomy
-    sed -i $sedfix 's/^useBalance=.*/useBalance=true/g' chain33.toml
-    sed -i $sedfix 's/^total="16htvcBNS.*/total="1Q9sQwothzM1gKSzkVZ8Dt1tqKX1uzSagx"/g' chain33.toml
 
     if [ "$DAPP" == "x2ethereum" ]; then
         sed -i $sedfix 's/^enableReduceLocaldb=.*/enableReduceLocaldb=false/g' chain33.toml
@@ -157,10 +161,9 @@ function start() {
 
     # query node run status
     check_docker_status
-    ${CLI} block last_header
     ${CLI} net info
-
     ${CLI} net peer
+    ${CLI} block last_header
     local count=1000
     while [ $count -gt 0 ]; do
         peersCount=$(${CLI} net peer | jq '.[] | length')
@@ -233,13 +236,14 @@ function miner() {
         exit 1
     fi
 
-    echo "=========== # close auto mining ============="
+    echo "=========== # open auto mining ============="
     result=$(${1} wallet auto_mine -f 1 | jq ".isok")
     if [ "${result}" = "false" ]; then
         exit 1
     fi
 
 }
+
 function block_wait() {
     if [ "$#" -lt 2 ]; then
         echo "wrong block_wait params"
@@ -366,6 +370,7 @@ function transfer() {
     hashes=()
     for ((i = 0; i < 10; i++)); do
         hash=$(${1} send coins transfer -a 1 -n test -t 14KEKbYtKKQm4wMthSK9J4La4nAiidGozt -k 4257D8692EF7FE13C68B65D6A52F03933DB2FA5CE8FAF210B5B8B80C721CED01)
+        echo "hash=$hash"
         hashes=("${hashes[@]}" "$hash")
     done
     block_wait "${1}" 1
@@ -383,7 +388,7 @@ function transfer() {
         fi
     done
 
-    echo "=========== # withdraw ============="
+    echo "=========== # transfer 2 ============="
     hash=$(${1} send coins transfer -a 2 -n deposit -t 1wvmD6RNHzwhY4eN75WnM6JcaAvNQ4nHx -k CC38546E9E659D15E6B4893F0AB32A06D103931A8230B0BDE71459D2B27D6944)
     echo "${hash}"
     #    block_wait "${1}" 2
@@ -394,6 +399,7 @@ function transfer() {
         exit 1
     fi
 
+    echo "=========== # withdraw ============="
     hash=$(${1} send coins withdraw -a 1 -n withdraw -e retrieve -k CC38546E9E659D15E6B4893F0AB32A06D103931A8230B0BDE71459D2B27D6944)
     echo "${hash}"
     #    block_wait "${1}" 1
@@ -403,6 +409,10 @@ function transfer() {
         echo "withdraw cannot find tx"
         exit 1
     fi
+
+    echo "=========== # cold bind mining ============="
+    hash=$(${CLI} send ticket bind -b 12qyocayNF7Lv6C9qW4avxs2E7U41fKSfv -o 14KEKbYtKKQm4wMthSK9J4La4nAiidGozt -k CC38546E9E659D15E6B4893F0AB32A06D103931A8230B0BDE71459D2B27D6944)
+    echo "${hash}"
 
     hash=$(${1} send coins transfer -a 1000 -n transfer -t 1E5saiXVb9mW8wcWUUZjsHJPZs5GmdzuSY -k 4257D8692EF7FE13C68B65D6A52F03933DB2FA5CE8FAF210B5B8B80C721CED01)
     echo "${hash}"

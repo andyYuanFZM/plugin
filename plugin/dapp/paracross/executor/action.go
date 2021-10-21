@@ -7,6 +7,7 @@ package executor
 import (
 	"bytes"
 	"encoding/hex"
+	"strconv"
 	"strings"
 
 	"github.com/33cn/chain33/account"
@@ -75,6 +76,7 @@ func getNodes(db dbm.KV, key []byte) (map[string]struct{}, []string, error) {
 	return nodesMap, nodesArray, nil
 }
 
+// manager 合约 分叉前写入 现在不用了
 func getConfigManageNodes(db dbm.KV, title string) (map[string]struct{}, []string, error) {
 	key := calcManageConfigNodesKey(title)
 	return getNodes(db, key)
@@ -189,19 +191,22 @@ func makeRecordReceipt(addr string, commit *pt.ParacrossNodeStatus) *types.Recei
 }
 
 func makeDoneReceipt(cfg *types.Chain33Config, execMainHeight, execHeight int64, commit *pt.ParacrossNodeStatus,
-	most, commitCount, totalCount int32) *types.Receipt {
+	most, commitCount, totalCount, mostSupervisionCount, totalSupervisionCommit, totalSupervisionNodes int32) *types.Receipt {
 
 	log := &pt.ReceiptParacrossDone{
-		TotalNodes:      totalCount,
-		TotalCommit:     commitCount,
-		MostSameCommit:  most,
-		Title:           commit.Title,
-		Height:          commit.Height,
-		BlockHash:       commit.BlockHash,
-		TxResult:        commit.TxResult,
-		MainBlockHeight: commit.MainBlockHeight,
-		MainBlockHash:   commit.MainBlockHash,
-		ChainExecHeight: execHeight,
+		TotalNodes:             totalCount,
+		TotalCommit:            commitCount,
+		MostSameCommit:         most,
+		Title:                  commit.Title,
+		Height:                 commit.Height,
+		BlockHash:              commit.BlockHash,
+		TxResult:               commit.TxResult,
+		MainBlockHeight:        commit.MainBlockHeight,
+		MainBlockHash:          commit.MainBlockHash,
+		ChainExecHeight:        execHeight,
+		TotalSupervisionNodes:  totalSupervisionNodes,
+		TotalSupervisionCommit: totalSupervisionCommit,
+		MostSupervisionCommit:  mostSupervisionCount,
 	}
 	key := calcTitleKey(commit.Title)
 	status := &pt.ParacrossStatus{
@@ -275,8 +280,7 @@ func getConfigNodes(db dbm.KV, title string) (map[string]struct{}, []string, []b
 		if errors.Cause(err) != pt.ErrTitleNotExist {
 			return nil, nil, nil, errors.Wrapf(err, "getNodes para for title:%s", title)
 		}
-		key = calcManageConfigNodesKey(title)
-		nodes, nodesArray, err = getNodes(db, key)
+		nodes, nodesArray, err = getConfigManageNodes(db, title)
 		if err != nil {
 			return nil, nil, nil, errors.Wrapf(err, "getNodes manager for title:%s", title)
 		}
@@ -287,6 +291,7 @@ func getConfigNodes(db dbm.KV, title string) (map[string]struct{}, []string, []b
 
 func (a *action) getNodesGroup(title string) (map[string]struct{}, []string, error) {
 	cfg := a.api.GetConfig()
+	// 如果高度是分叉前，获取老的Nodes
 	if a.exec.GetMainHeight() < pt.GetDappForkHeight(cfg, pt.ForkCommitTx) {
 		nodes, nodesArray, err := getConfigManageNodes(a.db, title)
 		if err != nil {
@@ -297,7 +302,18 @@ func (a *action) getNodesGroup(title string) (map[string]struct{}, []string, err
 
 	nodes, nodesArray, _, err := getConfigNodes(a.db, title)
 	return nodes, nodesArray, err
+}
 
+func getSupervisionNodeGroupAddrs(db dbm.KV, title string) (map[string]struct{}, []string, []byte, error) {
+	key := calcParaSupervisionNodeGroupAddrsKey(title)
+	nodes, nodesArray, err := getNodes(db, key)
+	if err != nil {
+		if errors.Cause(err) != pt.ErrTitleNotExist {
+			return nil, nil, nil, errors.Wrapf(err, "getSupervisionNodeGroupAddrs para for title:%s", title)
+		}
+	}
+
+	return nodes, nodesArray, key, nil
 }
 
 func (a *action) isValidSuperNode(addr string) error {
@@ -324,7 +340,6 @@ func updateCommitBlockHashs(stat *pt.ParacrossHeightStatus, commit *pt.Paracross
 	}
 	stat.BlockDetails.BlockHashs = append(stat.BlockDetails.BlockHashs, commit.BlockHash)
 	stat.BlockDetails.TxResults = append(stat.BlockDetails.TxResults, commit.TxResult)
-
 }
 
 //根据nodes过滤掉可能退出了的addrs
@@ -337,7 +352,17 @@ func updateCommitAddrs(stat *pt.ParacrossHeightStatus, nodes map[string]struct{}
 		}
 	}
 	stat.Details = details
+}
 
+func updateSupervisionDetailsCommitAddrs(stat *pt.ParacrossHeightStatus, nodes map[string]struct{}) {
+	supervisionDetailsDetails := &pt.ParacrossStatusDetails{}
+	for i, addr := range stat.SupervisionDetails.Addrs {
+		if _, ok := nodes[addr]; ok {
+			supervisionDetailsDetails.Addrs = append(supervisionDetailsDetails.Addrs, addr)
+			supervisionDetailsDetails.BlockHash = append(supervisionDetailsDetails.BlockHash, stat.SupervisionDetails.BlockHash[i])
+		}
+	}
+	stat.SupervisionDetails = supervisionDetailsDetails
 }
 
 //自共识分阶段使能，综合考虑挖矿奖励和共识分配奖励，判断是否自共识使能需要采用共识的高度，而不能采用当前区块高度a.height
@@ -425,12 +450,21 @@ func getValidAddrs(nodes map[string]struct{}, addrs []string) []string {
 	return ret
 }
 
+//get secp256 addr's bls pubkey
+func getAddrBlsPubKey(db dbm.KV, title, addr string) (string, error) {
+	addrStat, err := getNodeAddr(db, title, addr)
+	if err != nil {
+		return "", errors.Wrapf(err, "nodeAddr:%s-%s get error", title, addr)
+	}
+	return addrStat.BlsPubKey, nil
+}
+
 //bls签名共识交易验证 大约平均耗时3ms (2~4ms)
 func (a *action) procBlsSign(nodesArry []string, commit *pt.ParacrossCommitAction) ([]string, error) {
 	signAddrs := util.GetAddrsByBitMap(nodesArry, commit.Bls.AddrsMap)
 	var pubs []string
 	for _, addr := range signAddrs {
-		pub, err := getAddrBlsPubKey(a.db, commit.Status.Title, addr)
+		pub, err := getAddrBlsPubKey(a.db, commit.Status.Title, addr /*, commitNodeType*/)
 		if err != nil {
 			return nil, errors.Wrapf(err, "pubkey not exist to addr=%s", addr)
 		}
@@ -484,6 +518,25 @@ func verifyBlsSign(cryptoCli crypto.Crypto, pubs []string, commit *pt.ParacrossC
 	return nil
 }
 
+func (a *action) getValidCommitAddrs(commit *pt.ParacrossCommitAction, nodesMap map[string]struct{}, nodesArry []string) ([]string, error) {
+	//获取commitAddrs, bls sign 包含多个账户的聚合签名
+	commitAddrs := []string{a.fromaddr}
+	if commit.Bls != nil {
+		addrs, err := a.procBlsSign(nodesArry, commit)
+		if err != nil {
+			return nil, errors.Wrap(err, "procBlsSign")
+		}
+		commitAddrs = addrs
+	}
+
+	validAddrs := getValidAddrs(nodesMap, commitAddrs)
+	if len(validAddrs) <= 0 {
+		return nil, errors.Wrapf(errors.New("getValidAddrs error"), "getValidAddrs nil commitAddrs=%s ", strings.Join(commitAddrs, ","))
+	}
+
+	return validAddrs, nil
+}
+
 //共识commit　msg　处理
 func (a *action) Commit(commit *pt.ParacrossCommitAction) (*types.Receipt, error) {
 	cfg := a.api.GetConfig()
@@ -500,28 +553,51 @@ func (a *action) Commit(commit *pt.ParacrossCommitAction) (*types.Receipt, error
 		return nil, errors.Wrap(err, "getNodesGroup")
 	}
 
-	//获取commitAddrs, bls sign 包含多个账户的聚合签名
-	commitAddrs := []string{a.fromaddr}
-	if commit.Bls != nil {
-		addrs, err := a.procBlsSign(nodesArry, commit)
+	var validAddrs, supervisionValidAddrs []string
+
+	bIsCommitSuperNode := false
+	bIsCommitSupervisionNode := false
+	if _, exist := nodesMap[a.fromaddr]; exist {
+		validAddrs, err = a.getValidCommitAddrs(commit, nodesMap, nodesArry)
 		if err != nil {
-			return nil, errors.Wrap(err, "procBlsSign")
+			return nil, errors.Wrap(err, "getValidCommitAddrs")
 		}
-		commitAddrs = addrs
+
+		bIsCommitSuperNode = true
 	}
 
-	validAddrs := getValidAddrs(nodesMap, commitAddrs)
-	if len(validAddrs) <= 0 {
-		return nil, errors.Wrapf(err, "getValidAddrs nil commitAddrs=%s", strings.Join(commitAddrs, ","))
+	// 获取监督节点的数据
+	supervisionNodesMap, supervisionNodesArry, _, err := getSupervisionNodeGroupAddrs(a.db, commit.Status.Title)
+	if err != nil && errors.Cause(err) != pt.ErrTitleNotExist {
+		return nil, errors.Wrap(err, "getSupervisionNodeGroupAddrs")
 	}
 
-	return a.proCommitMsg(commit.Status, nodesMap, validAddrs)
+	if !bIsCommitSuperNode {
+		if _, exist := supervisionNodesMap[a.fromaddr]; exist {
+			supervisionValidAddrs, err = a.getValidCommitAddrs(commit, supervisionNodesMap, supervisionNodesArry)
+			if err != nil {
+				return nil, errors.Wrap(err, "getValidCommitAddrs")
+			}
+			bIsCommitSupervisionNode = true
+		}
+	}
+
+	if !bIsCommitSuperNode && !bIsCommitSupervisionNode {
+		return nil, errors.Wrapf(errors.New("from addr error"), "form addr %s not in SuperNodesGroup, not in SupervisionNodesGroup", a.fromaddr)
+	}
+
+	return a.proCommitMsg(commit.Status, nodesMap, validAddrs, supervisionNodesMap, supervisionValidAddrs)
 }
 
-func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]struct{}, commitAddrs []string) (*types.Receipt, error) {
+func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]struct{}, commitAddrs []string, supervisionNodes map[string]struct{}, supervisionValidAddrs []string) (*types.Receipt, error) {
 	cfg := a.api.GetConfig()
 
-	err := a.preCheckCommitInfo(commit, commitAddrs)
+	var err error
+	if len(commitAddrs) > 0 {
+		err = a.preCheckCommitInfo(commit, commitAddrs)
+	} else {
+		err = a.preCheckCommitInfo(commit, supervisionValidAddrs)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -534,7 +610,8 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 	// 在完成共识之后来的， 增加 record log， 只记录不修改已经达成的共识
 	if commit.Height <= titleStatus.Height {
 		clog.Debug("paracross.Commit record", "node", commitAddrs, "titile", commit.Title, "height", commit.Height)
-		return makeRecordReceipt(strings.Join(commitAddrs, ","), commit), nil
+		addr := strings.Join(commitAddrs, ",") + strings.Join(supervisionValidAddrs, ",")
+		return makeRecordReceipt(addr, commit), nil
 	}
 
 	// 未共识处理， 接受当前高度以及后续高度
@@ -572,6 +649,20 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 		}
 	}
 
+	for _, addr := range supervisionValidAddrs {
+		if stat.SupervisionDetails == nil {
+			stat.SupervisionDetails = &pt.ParacrossStatusDetails{}
+		}
+		// 如有分叉， 同一个节点可能再次提交commit交易
+		found, index := hasCommited(stat.SupervisionDetails.Addrs, addr)
+		if found {
+			stat.SupervisionDetails.BlockHash[index] = commit.BlockHash
+		} else {
+			stat.SupervisionDetails.Addrs = append(stat.SupervisionDetails.Addrs, addr)
+			stat.SupervisionDetails.BlockHash = append(stat.SupervisionDetails.BlockHash, commit.BlockHash)
+		}
+	}
+
 	//用commit.MainBlockHeight 判断更准确，如果用a.exec.MainHeight也可以，但是可能收到MainHeight之前的高度共识tx，
 	// 后面loopCommitTxDone时候也是用当前共识高度大于分叉高度判断
 	if pt.IsParaForkHeight(cfg, commit.MainBlockHeight, pt.ForkLoopCheckCommitTxDone) {
@@ -583,7 +674,11 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 	if cfg.IsDappFork(commit.MainBlockHeight, pt.ParaX, pt.ForkCommitTx) {
 		updateCommitAddrs(stat, nodes)
 	}
-	saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
+	if stat.SupervisionDetails != nil {
+		updateSupervisionDetailsCommitAddrs(stat, supervisionNodes)
+	}
+
+	_ = saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
 	//fork之前记录的stat 没有根据nodes更新而更新
 	if pt.IsParaForkHeight(cfg, stat.MainHeight, pt.ForkLoopCheckCommitTxDone) {
 		r := makeCommitStatReceipt(stat)
@@ -591,7 +686,7 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 	}
 
 	if commit.Height > titleStatus.Height+1 {
-		saveTitleHeight(a.db, calcTitleHeightKey(commit.Title, commit.Height), stat)
+		_ = saveTitleHeight(a.db, calcTitleHeightKey(commit.Title, commit.Height), stat)
 		//平行链由主链共识无缝切换，即接收第一个收到的高度，可以不从0开始
 		allow, err := a.isAllowConsensJump(commit, titleStatus)
 		if err != nil {
@@ -602,7 +697,7 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 			return receipt, nil
 		}
 	}
-	r, err := a.commitTxDone(commit, stat, titleStatus, nodes)
+	r, err := a.commitTxDone(commit, stat, titleStatus, nodes, supervisionNodes)
 	if err != nil {
 		return nil, err
 	}
@@ -612,7 +707,7 @@ func (a *action) proCommitMsg(commit *pt.ParacrossNodeStatus, nodes map[string]s
 
 //分叉以前stat里面只记录了blockhash的信息，没有crossTxHash等信息，无法通过stat直接重构出mostCommitStatus
 func (a *action) commitTxDone(nodeStatus *pt.ParacrossNodeStatus, stat *pt.ParacrossHeightStatus, titleStatus *pt.ParacrossStatus,
-	nodes map[string]struct{}) (*types.Receipt, error) {
+	nodes map[string]struct{}, supervisionNodes map[string]struct{}) (*types.Receipt, error) {
 	receipt := &types.Receipt{}
 
 	clog.Debug("paracross.Commit commit", "stat.title", stat.Title, "stat.height", stat.Height, "notes", len(nodes))
@@ -624,9 +719,28 @@ func (a *action) commitTxDone(nodeStatus *pt.ParacrossNodeStatus, stat *pt.Parac
 	if !isCommitDone(len(nodes), mostCount) {
 		return receipt, nil
 	}
+
 	clog.Debug("paracross.Commit commit ----pass", "most", mostCount, "mostHash", common.ToHex([]byte(mostHash)))
+	// 如果已经有监督节点
+	mostSupervisionCount := 0
+	if len(supervisionNodes) > 0 && stat.SupervisionDetails != nil {
+		for i, v := range stat.SupervisionDetails.Addrs {
+			clog.Debug("paracross.Commit commit SupervisionDetails", "addr", v, "hash", common.ToHex(stat.SupervisionDetails.BlockHash[i]))
+		}
+		mostSupervisionCount, mostSupervisionHash := GetMostCommit(stat.SupervisionDetails.BlockHash)
+		if !isCommitDone(len(supervisionNodes), mostSupervisionCount) {
+			return receipt, nil
+		}
+		clog.Debug("paracross.Commit commit SupervisionDetails ----pass", "mostSupervisionCount", mostSupervisionCount, "mostSupervisionHash", common.ToHex([]byte(mostSupervisionHash)))
+
+		if mostHash != mostSupervisionHash {
+			clog.Error("paracross.Commit commit mostSupervisionHash mostHash not equal", "mostHash: ", common.ToHex([]byte(mostHash)), "mostSupervisionHash: ", common.ToHex([]byte(mostSupervisionHash)))
+			return receipt, nil
+		}
+	}
+
 	stat.Status = pt.ParacrossStatusCommitDone
-	saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
+	_ = saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
 
 	//之前记录的stat 状态没更新
 	cfg := a.api.GetConfig()
@@ -635,8 +749,15 @@ func (a *action) commitTxDone(nodeStatus *pt.ParacrossNodeStatus, stat *pt.Parac
 		receipt = mergeReceipt(receipt, r)
 	}
 
+	supervisionDetailsAddrsLen := 0
+	if stat.SupervisionDetails != nil {
+		supervisionDetailsAddrsLen = len(stat.SupervisionDetails.Addrs)
+	}
+
 	//add commit done receipt
-	receiptDone := makeDoneReceipt(cfg, a.exec.GetMainHeight(), a.height, nodeStatus, int32(mostCount), int32(len(stat.Details.Addrs)), int32(len(nodes)))
+	receiptDone := makeDoneReceipt(cfg, a.exec.GetMainHeight(), a.height, nodeStatus,
+		int32(mostCount), int32(len(stat.Details.Addrs)), int32(len(nodes)),
+		int32(mostSupervisionCount), int32(supervisionDetailsAddrsLen), int32(len(supervisionNodes)))
 	receipt = mergeReceipt(receipt, receiptDone)
 
 	r, err := a.commitTxDoneStep2(nodeStatus, stat, titleStatus)
@@ -649,7 +770,6 @@ func (a *action) commitTxDone(nodeStatus *pt.ParacrossNodeStatus, stat *pt.Parac
 
 func (a *action) commitTxDoneStep2(nodeStatus *pt.ParacrossNodeStatus, stat *pt.ParacrossHeightStatus, titleStatus *pt.ParacrossStatus) (*types.Receipt, error) {
 	receipt := &types.Receipt{}
-
 	titleStatus.Title = nodeStatus.Title
 	titleStatus.Height = nodeStatus.Height
 	titleStatus.BlockHash = nodeStatus.BlockHash
@@ -658,7 +778,7 @@ func (a *action) commitTxDoneStep2(nodeStatus *pt.ParacrossNodeStatus, stat *pt.
 		titleStatus.MainHeight = nodeStatus.MainBlockHeight
 		titleStatus.MainHash = nodeStatus.MainBlockHash
 	}
-	saveTitle(a.db, calcTitleKey(titleStatus.Title), titleStatus)
+	_ = saveTitle(a.db, calcTitleKey(titleStatus.Title), titleStatus)
 
 	clog.Debug("paracross.Commit commit done", "height", nodeStatus.Height, "statusBlockHash", common.ToHex(nodeStatus.BlockHash))
 
@@ -734,6 +854,11 @@ func (a *action) loopCommitTxDone(title string) (*types.Receipt, error) {
 	if err != nil {
 		return nil, errors.Wrapf(err, "getNodes for title:%s", title)
 	}
+	// 获取监督节点的数据
+	supervisionNodes, _, _, err := getSupervisionNodeGroupAddrs(a.db, title)
+	if err != nil && errors.Cause(err) != pt.ErrTitleNotExist {
+		return nil, errors.Wrap(err, "getSupervisionNodeGroupAddrs loopCommitTxDone")
+	}
 	//从当前共识高度开始遍历
 	titleStatus, err := getTitle(a.db, calcTitleKey(title))
 	if err != nil {
@@ -761,23 +886,22 @@ func (a *action) loopCommitTxDone(title string) (*types.Receipt, error) {
 			return receipt, nil
 		}
 
-		r, err := a.checkCommitTxDone(title, stat, nodes)
+		r, err := a.checkCommitTxDone(stat, nodes, supervisionNodes)
 		if err != nil {
-			clog.Error("paracross.loopCommitTxDone checkExecCommitTxDone", "para title", title, "height", stat.Height, "error", err)
+			clog.Error("paracropara_cross_transfer main chain and game chain failedss.loopCommitTxDone checkExecCommitTxDone", "para title", title, "height", stat.Height, "error", err)
 			return receipt, nil
 		}
 		if r == nil {
 			return receipt, nil
 		}
 		receipt = mergeReceipt(receipt, r)
-
 	}
 }
 
-func (a *action) checkCommitTxDone(title string, stat *pt.ParacrossHeightStatus, nodes map[string]struct{}) (*types.Receipt, error) {
-	status, err := getTitle(a.db, calcTitleKey(title))
+func (a *action) checkCommitTxDone(stat *pt.ParacrossHeightStatus, nodes, supervisionNodes map[string]struct{}) (*types.Receipt, error) {
+	status, err := getTitle(a.db, calcTitleKey(stat.Title))
 	if err != nil {
-		return nil, errors.Wrapf(err, "getTitle:%s", title)
+		return nil, errors.Wrapf(err, "getTitle:%s", stat.Title)
 	}
 
 	//待共识的stat的高度大于当前status高度+1，说明共识不连续，退出，如果是平行链自共识首次切换场景，可以在正常流程里面再触发
@@ -785,28 +909,46 @@ func (a *action) checkCommitTxDone(title string, stat *pt.ParacrossHeightStatus,
 		return nil, nil
 	}
 
-	return a.commitTxDoneByStat(stat, status, nodes)
-
+	return a.commitTxDoneByStat(stat, status, nodes, supervisionNodes)
 }
 
 //只根据stat的信息在commitDone之后重构一个commitMostStatus做后续处理
-func (a *action) commitTxDoneByStat(stat *pt.ParacrossHeightStatus, titleStatus *pt.ParacrossStatus, nodes map[string]struct{}) (*types.Receipt, error) {
-	receipt := &types.Receipt{}
+func (a *action) commitTxDoneByStat(stat *pt.ParacrossHeightStatus, titleStatus *pt.ParacrossStatus, nodes, supervisionNodes map[string]struct{}) (*types.Receipt, error) {
 	clog.Debug("paracross.commitTxDoneByStat", "stat.title", stat.Title, "stat.height", stat.Height, "notes", len(nodes))
 	for i, v := range stat.Details.Addrs {
 		clog.Debug("paracross.commitTxDoneByStat detail", "addr", v, "hash", common.ToHex(stat.Details.BlockHash[i]))
 	}
 
 	updateCommitAddrs(stat, nodes)
-	commitCount := len(stat.Details.Addrs)
 	most, mostHash := GetMostCommit(stat.Details.BlockHash)
 	if !isCommitDone(len(nodes), most) {
 		return nil, nil
 	}
 	clog.Debug("paracross.commitTxDoneByStat ----pass", "most", most, "mostHash", common.ToHex([]byte(mostHash)))
+
+	mostSupervisionCount := 0
+	if len(supervisionNodes) > 0 {
+		for i, v := range stat.SupervisionDetails.Addrs {
+			clog.Debug("paracross.commitTxDoneByStat SupervisionDetails", "addr", v, "hash", common.ToHex(stat.SupervisionDetails.BlockHash[i]))
+		}
+
+		updateSupervisionDetailsCommitAddrs(stat, supervisionNodes)
+		mostSupervisionCount, mostSupervisionHash := GetMostCommit(stat.SupervisionDetails.BlockHash)
+		if !isCommitDone(len(supervisionNodes), mostSupervisionCount) {
+			return nil, nil
+		}
+		clog.Debug("paracross.commitTxDoneByStat SupervisionDetails ----pass", "mostSupervisionCount", mostSupervisionCount, "mostSupervisionHash", common.ToHex([]byte(mostSupervisionHash)))
+
+		if mostHash != mostSupervisionHash {
+			clog.Error("paracross.commitTxDoneByStat mostSupervisionHash mostHash not equal", "mostHash: ", common.ToHex([]byte(mostHash)), "mostSupervisionHash: ", common.ToHex([]byte(mostSupervisionHash)))
+			return nil, nil
+		}
+	}
+
 	stat.Status = pt.ParacrossStatusCommitDone
-	saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
+	_ = saveTitleHeight(a.db, calcTitleHeightKey(stat.Title, stat.Height), stat)
 	r := makeCommitStatReceipt(stat)
+	receipt := &types.Receipt{}
 	receipt = mergeReceipt(receipt, r)
 
 	txRst := getMostResults([]byte(mostHash), stat)
@@ -819,9 +961,16 @@ func (a *action) commitTxDoneByStat(stat *pt.ParacrossHeightStatus, titleStatus 
 		TxResult:        txRst,
 	}
 
+	supervisionDetailsAddrsLen := 0
+	if stat.SupervisionDetails != nil {
+		supervisionDetailsAddrsLen = len(stat.SupervisionDetails.Addrs)
+	}
+
 	//add commit done receipt
 	cfg := a.api.GetConfig()
-	receiptDone := makeDoneReceipt(cfg, a.exec.GetMainHeight(), a.height, mostStatus, int32(most), int32(commitCount), int32(len(nodes)))
+	receiptDone := makeDoneReceipt(cfg, a.exec.GetMainHeight(), a.height, mostStatus,
+		int32(most), int32(len(stat.Details.Addrs)), int32(len(nodes)),
+		int32(mostSupervisionCount), int32(supervisionDetailsAddrsLen), int32(len(supervisionNodes)))
 	receipt = mergeReceipt(receipt, receiptDone)
 
 	r, err := a.commitTxDoneStep2(mostStatus, stat, titleStatus)
@@ -870,7 +1019,6 @@ func (a *action) isAllowConsensJump(commit *pt.ParacrossNodeStatus, titleStatus 
 		return a.isAllowParaConsensJump(commit, titleStatus)
 	}
 	return a.isAllowMainConsensJump(commit, titleStatus), nil
-
 }
 
 func execCrossTx(a *action, cross *types.TransactionDetail, crossTxHash []byte) (*types.Receipt, error) {
@@ -914,7 +1062,6 @@ func execCrossTx(a *action, cross *types.TransactionDetail, crossTxHash []byte) 
 		return receiptWithdraw, nil
 	}
 	return nil, nil
-
 }
 
 func rollbackCrossTx(a *action, cross *types.TransactionDetail, crossTxHash []byte) (*types.Receipt, error) {
@@ -981,20 +1128,154 @@ func rollbackCrossTx(a *action, cross *types.TransactionDetail, crossTxHash []by
 
 }
 
+//无跨链交易高度列表是人为配置的，是确认的历史高度，是一种特殊处理，不会影响区块状态hash
+//para.ignore.10-100.200-300
+func isInIgnoreHeightList(str string, status *pt.ParacrossNodeStatus) (bool, error) {
+	if len(str) <= 0 {
+		return false, nil
+	}
+	e := strings.Split(str, ".")
+	if len(e) <= 2 {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong config str=%s,title=%s", str, status.Title)
+	}
+	if strings.ToLower(pt.ParaPrefix+e[0]+".") != strings.ToLower(status.Title) {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong title str=%s,title=%s", str, status.Title)
+	}
+
+	if e[1] != pt.ParaCrossAssetTxIgnoreKey {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong ignore str=%s,title=%s", str, status.Title)
+	}
+
+	for _, h := range e[2:] {
+		p := strings.Split(h, "-")
+		if len(p) != 2 {
+			return false, errors.Wrapf(types.ErrInvalidParam, "check NoHeightCrossAsseList title=%s,height=%s", status.Title, h)
+		}
+		s, err := strconv.Atoi(p[0])
+		if err != nil {
+			return false, errors.Wrapf(err, "check NoHeightCrossAsseList title=%s,height=%s", status.Title, h)
+		}
+		e, err := strconv.Atoi(p[1])
+		if err != nil {
+			return false, errors.Wrapf(err, "check NoHeightCrossAsseList title=%s,height=%s", status.Title, h)
+		}
+		if s > e {
+			return false, errors.Wrapf(types.ErrInvalidParam, "check NoHeightCrossAsseList title=%s,height=%s", status.Title, h)
+		}
+
+		//共识的平行链高度(不是主链高度）落在范围内，说明此高度没有跨链资产交易，可以忽略
+		if status.Height >= int64(s) && status.Height <= int64(e) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// "para.hit.10.100.200"
+func isInHitHeightList(str string, status *pt.ParacrossNodeStatus) (bool, error) {
+	if len(str) <= 0 {
+		return false, nil
+	}
+
+	e := strings.Split(str, ".")
+	if len(e) <= 2 {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong config str=%s,title=%s", str, status.Title)
+	}
+	if strings.ToLower(pt.ParaPrefix+e[0]+".") != strings.ToLower(status.Title) {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong title str=%s,title=%s", str, status.Title)
+	}
+	if e[1] != pt.ParaCrossAssetTxHitKey {
+		return false, errors.Wrapf(types.ErrInvalidParam, "wrong hit str=%s,title=%s", str, status.Title)
+	}
+
+	for _, hStr := range e[2:] {
+		h, err := strconv.Atoi(hStr)
+		if err != nil {
+			return false, errors.Wrapf(types.ErrInvalidParam, "wrong config str=%s in %s,title=%s", str, hStr, status.Title)
+		}
+		//高度命中
+		if status.Height == int64(h) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+//命中高度
+//s: para.hit.10.100, title=user.p.para.
+func checkIsIgnoreHeight(heightList []string, status *pt.ParacrossNodeStatus) (bool, error) {
+	if len(heightList) <= 0 {
+		return false, nil
+	}
+
+	var hitStr, ignoreStr string
+	hitPrefix := strings.ToLower(status.Title + pt.ParaCrossAssetTxHitKey)[len(pt.ParaPrefix):]
+	ignorePrefix := strings.ToLower(status.Title + pt.ParaCrossAssetTxIgnoreKey)[len(pt.ParaPrefix):]
+
+	for _, s := range heightList {
+		desStr := strings.ToLower(s)
+		if strings.HasPrefix(desStr, hitPrefix) {
+			if len(hitStr) > 0 {
+				return false, errors.Wrapf(types.ErrInvalidParam, "checkIsInIgnoreHeightList repeate=%s", hitPrefix)
+			}
+			hitStr = s
+		}
+		if strings.HasPrefix(desStr, ignorePrefix) {
+			if len(ignoreStr) > 0 {
+				return false, errors.Wrapf(types.ErrInvalidParam, "checkIsInIgnoreHeightList repeate=%s", ignorePrefix)
+			}
+			ignoreStr = s
+		}
+		if len(hitStr) > 0 && len(ignoreStr) > 0 {
+			break
+		}
+
+	}
+
+	in, err := isInHitHeightList(hitStr, status)
+	if err != nil {
+		return false, err
+	}
+	//如果在hit 列表中，不忽略
+	if in {
+		return false, nil
+	}
+
+	return isInIgnoreHeightList(ignoreStr, status)
+
+}
+
 func getCrossTxHashsByRst(api client.QueueProtocolAPI, status *pt.ParacrossNodeStatus) ([][]byte, []byte, error) {
-	//只获取跨链tx
-	cfg := api.GetConfig()
+	//支持带版本号的跨链交易bitmap
+	//1.如果等于0，是老版本的平行链，按老的方式处理. 2. 如果大于0等于ver，新版本且没有跨链交易，不需要处理. 3. 大于ver，说明有跨链交易按老的方式处理
+	if len(string(status.CrossTxResult)) == pt.ParaCrossStatusBitMapVerLen {
+		return nil, nil, nil
+	}
+
 	rst, err := hex.DecodeString(string(status.TxResult))
 	if err != nil {
 		clog.Error("getCrossTxHashs decode rst", "CrossTxResult", string(status.TxResult), "paraHeight", status.Height)
 		return nil, nil, types.ErrInvalidParam
 	}
-	clog.Debug("getCrossTxHashsByRst", "height", status.Height, "txResult", string(status.TxResult))
 
+	cfg := api.GetConfig()
 	if !cfg.IsDappFork(status.MainBlockHeight, pt.ParaX, pt.ForkParaAssetTransferRbk) {
 		if len(rst) == 0 {
 			return nil, nil, nil
 		}
+	}
+
+	//para.hit.6.8, para.ignore.1-10, 比如高度7， 如果命中则继续处理，如果没命中，检查是否在ignore列表，如果在直接退出，否则继续处理
+	//零散的命中列表可以减少忽略高度列表的范围
+	//此平行链高度在忽略检查跨链交易列表中,则直接退出
+	conf := types.ConfSub(api.GetConfig(), pt.ParaX)
+	heightList := conf.GStrList("paraCrossAssetTxHeightList")
+	ignore, err := checkIsIgnoreHeight(heightList, status)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ignore {
+		return nil, nil, nil
 	}
 
 	blockDetail, err := GetBlock(api, status.MainBlockHash)
@@ -1010,8 +1291,6 @@ func getCrossTxHashsByRst(api client.QueueProtocolAPI, status *pt.ParacrossNodeS
 	}
 	paraCrossHashs := FilterParaCrossTxHashes(paraAllTxs)
 	crossRst := util.CalcBitMapByBitMap(paraCrossHashs, baseHashs, rst)
-	clog.Debug("getCrossTxHashsByRst.crossRst", "height", status.Height, "txResult", common.ToHex(crossRst), "len", len(paraCrossHashs))
-
 	return paraCrossHashs, crossRst, nil
 
 }
@@ -1029,6 +1308,19 @@ func getCrossTxHashs(api client.QueueProtocolAPI, status *pt.ParacrossNodeStatus
 		clog.Error("getCrossTxHashs len=0", "paraHeight", status.Height,
 			"mainHeight", status.MainBlockHeight, "mainHash", common.ToHex(status.MainBlockHash))
 		return nil, nil, types.ErrCheckTxHash
+	}
+
+	//para.hit.6.8, para.ignore.1-10, 比如高度7， 如果命中则继续处理，如果没命中，检查是否在ignore列表，如果在直接退出，否则继续处理
+	//零散的命中列表可以减少忽略高度列表的范围
+	//比如高度6，命中，则继续处理，高度7，未命中，但是在ignore scope,退出，高度11，未命中，也不在ignore scope,继续处理
+	conf := types.ConfSub(api.GetConfig(), pt.ParaX)
+	heightList := conf.GStrList("paraCrossAssetTxHeightList")
+	ignore, err := checkIsIgnoreHeight(heightList, status)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ignore {
+		return nil, nil, nil
 	}
 
 	blockDetail, err := GetBlock(api, status.MainBlockHash)
@@ -1109,6 +1401,7 @@ func (a *action) execCrossTxs(status *pt.ParacrossNodeStatus) (*types.Receipt, e
 			if receiptCross == nil {
 				continue
 			}
+			clog.Debug("paracross.Commit commitDone.title ok ", "title", status.Title, "height", status.Height, "main", a.height, "i", i, "hash", common.ToHex(crossTxHashs[i]))
 			receipt.KV = append(receipt.KV, receiptCross.KV...)
 			receipt.Logs = append(receipt.Logs, receiptCross.Logs...)
 		} else {
@@ -1125,6 +1418,7 @@ func (a *action) execCrossTxs(status *pt.ParacrossNodeStatus) (*types.Receipt, e
 				if receiptCross == nil {
 					continue
 				}
+				clog.Debug("paracross.Commit commitDone.title rbk", "title", status.Title, "height", status.Height, "main", a.height, "i", i, "hash", common.ToHex(crossTxHashs[i]))
 				receipt.KV = append(receipt.KV, receiptCross.KV...)
 				receipt.Logs = append(receipt.Logs, receiptCross.Logs...)
 			}
@@ -1283,29 +1577,6 @@ func (a *action) isAllowTransfer() error {
 
 	return nil
 }
-
-/*
-func (a *Paracross) CrossLimits(tx *types.Transaction, index int) bool {
-	if tx.GroupCount < 2 {
-		return true
-	}
-
-	txs, err := a.GetTxGroup(index)
-	if err != nil {
-		clog.Error("crossLimits", "get tx group failed", err, "hash", common.ToHex(tx.Hash()))
-		return false
-	}
-
-	titles := make(map[string] struct{})
-	for _, txTmp := range txs {
-		title, err := getTitleFrom(txTmp.Execer)
-		if err == nil {
-			titles[string(title)] = struct{}{}
-		}
-	}
-	return len(titles) <= 1
-}
-*/
 
 func (a *action) Transfer(transfer *types.AssetsTransfer, tx *types.Transaction, index int) (*types.Receipt, error) {
 	clog.Debug("Paracross.Exec Transfer", "symbol", transfer.Cointoken, "amount",

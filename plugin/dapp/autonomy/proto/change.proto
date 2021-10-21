@@ -7,6 +7,7 @@ syntax = "proto3";
 import "lcommon.proto";
 
 package types;
+option go_package = "../types";
 
 message AutonomyProposalChange {
     ProposalChange propChange = 1;
@@ -53,6 +54,7 @@ message RevokeProposalChange {
 message VoteProposalChange {
     string proposalID = 1;
     bool   approve    = 2;
+    AutonomyVoteOption vote   = 3;
 }
 
 message TerminateProposalChange {

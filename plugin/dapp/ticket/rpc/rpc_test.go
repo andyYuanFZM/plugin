@@ -42,7 +42,7 @@ func TestChannelClient_BindMiner(t *testing.T) {
 	head := &types.Header{Height: 2, StateHash: []byte("sdfadasds")}
 	api.On("GetLastHeader").Return(head, nil).Times(4)
 
-	var acc = &types.Account{Addr: "1Jn2qu84Z1SUUosWjySggBS9pKWdAP3tZt", Balance: 100000 * types.Coin}
+	var acc = &types.Account{Addr: "1Jn2qu84Z1SUUosWjySggBS9pKWdAP3tZt", Balance: 100000 * types.DefaultCoinPrecision}
 	accv := types.Encode(acc)
 	storevalue := &types.StoreReplyValue{}
 	storevalue.Values = append(storevalue.Values, accv)
@@ -53,7 +53,7 @@ func TestChannelClient_BindMiner(t *testing.T) {
 	var in = &ty.ReqBindMiner{
 		BindAddr:     "1Jn2qu84Z1SUUosWjySggBS9pKWdAP3tZt",
 		OriginAddr:   "1Jn2qu84Z1SUUosWjySggBS9pKWdAP3tZt",
-		Amount:       10000 * types.Coin,
+		Amount:       10000 * types.DefaultCoinPrecision,
 		CheckBalance: false,
 	}
 	_, err := client.CreateBindMiner(context.Background(), in)
@@ -62,7 +62,7 @@ func TestChannelClient_BindMiner(t *testing.T) {
 	var in2 = &ty.ReqBindMiner{
 		BindAddr:     "",
 		OriginAddr:   "1Jn2qu84Z1SUUosWjySggBS9pKWdAP3tZt",
-		Amount:       10000 * types.Coin,
+		Amount:       10000 * types.DefaultCoinPrecision,
 		CheckBalance: false,
 	}
 	_, err = client.CreateBindMiner(context.Background(), in2)
@@ -275,6 +275,8 @@ ForkRootHash=1
 [fork.sub.coins]
 Enable=0
 
+[fork.sub.coinsx]
+Enable=0
 
 [fork.sub.ticket]
 Enable=0
@@ -320,6 +322,8 @@ ForkParaSelfConsStages=0
 ForkParaAssetTransferRbk=0
 #仅平行链适用，开启挖矿交易的高度，已有代码版本可能未在0高度开启挖矿，需要设置这个高度，新版本默认从0开启挖矿，通过交易配置分阶段奖励
 ForkParaFullMinerHeight=0
+ForkParaSupervision=0
+ForkParaRootHash=0
 
 [fork.sub.evm]
 Enable=0
@@ -373,10 +377,6 @@ Enable=0
 [fork.sub.wasm]
 Enable=0
 
-[fork.sub.x2ethereum]
-Enable=0
-
-
 [fork.sub.valnode]
 Enable=0
 [fork.sub.dpos]
@@ -391,6 +391,9 @@ ForkStorageLocalDB=0
 [fork.sub.multisig]
 Enable=0
 
+[fork.sub.mix]
+Enable=0
+
 [fork.sub.unfreeze]
 Enable=0
 ForkTerminatePart=0
@@ -398,6 +401,7 @@ ForkUnfreezeIDX= 0
 
 [fork.sub.autonomy]
 Enable=0
+ForkAutonomyDelRule=0
 
 [fork.sub.jsvm]
 Enable=0
