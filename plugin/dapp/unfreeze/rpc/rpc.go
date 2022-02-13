@@ -64,7 +64,7 @@ func (c *Jrpc) CreateRawUnfreezeCreate(param *pty.UnfreezeCreate, result *interf
 		return types.ErrInvalidParam
 	}
 	cfg := c.cli.GetConfig()
-	data, err := types.CallCreateTx(cfg, cfg.ExecName(pty.UnfreezeX), "Create", param)
+	data, err := types.CallCreateTx(cfg,cfg.ExecName(pty.UnfreezeX), "Create", param)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (c *Jrpc) CreateRawUnfreezeWithdraw(param *pty.UnfreezeWithdraw, result *in
 		return types.ErrInvalidParam
 	}
 	cfg := c.cli.GetConfig()
-	data, err := types.CallCreateTx(cfg, cfg.ExecName(pty.UnfreezeX), "Withdraw", param)
+	data, err := types.CallCreateTx(cfg,cfg.ExecName(pty.UnfreezeX), "Withdraw", param)
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func (c *Jrpc) CreateRawUnfreezeTerminate(param *pty.UnfreezeTerminate, result *
 		return types.ErrInvalidParam
 	}
 	cfg := c.cli.GetConfig()
-	data, err := types.CallCreateTx(cfg, cfg.ExecName(pty.UnfreezeX), "Terminate", param)
+	data, err := types.CallCreateTx(cfg,cfg.ExecName(pty.UnfreezeX), "Terminate", param)
 	if err != nil {
 		return err
 	}

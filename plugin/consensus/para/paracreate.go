@@ -356,6 +356,8 @@ func (client *client) requestFilterParaTxs(currSeq int64, count int64, preMainBl
 		return nil, err
 	}
 
+
+
 	details = validMainBlocks(details)
 	err = verifyMainBlocks(preMainBlockHash, details)
 	if err != nil {

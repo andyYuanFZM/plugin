@@ -7,6 +7,7 @@ package executor
 import (
 	"github.com/33cn/chain33/account"
 	dbm "github.com/33cn/chain33/common/db"
+	"github.com/33cn/chain33/common/address"
 	"github.com/33cn/chain33/system/dapp"
 	"github.com/33cn/chain33/types"
 	pty "github.com/33cn/plugin/plugin/dapp/unfreeze/types"
@@ -17,7 +18,15 @@ func (u *Unfreeze) Exec_Create(payload *pty.UnfreezeCreate, tx *types.Transactio
 	if payload.AssetExec == "" || payload.AssetSymbol == "" || payload.TotalCount <= 0 || payload.Means == "" {
 		return nil, types.ErrInvalidParam
 	}
-
+	cfg := u.GetAPI().GetConfig()
+	if cfg.IsDappFork(u.GetHeight(), pty.UnfreezeX, pty.ForkIsRevokeX) {
+		if ok := address.CheckAddress(payload.Beneficiary);ok != nil {
+			return nil,types.ErrInvalidAddress
+		}
+		if payload.Beneficiary == tx.From() {
+			return nil,pty.ErrBenefitNotSameToCreator
+		}
+	}
 	unfreeze, err := u.newEntity(payload, tx)
 	if err != nil {
 		uflog.Error("unfreeze create entity", "addr", tx.From(), "payload", payload)
@@ -30,8 +39,7 @@ func (u *Unfreeze) Exec_Create(payload *pty.UnfreezeCreate, tx *types.Transactio
 		return nil, err
 	}
 
-	cfg := u.GetAPI().GetConfig()
-	acc, err := account.NewAccountDB(cfg, payload.AssetExec, payload.AssetSymbol, u.GetStateDB())
+	acc, err := account.NewAccountDB(cfg,payload.AssetExec, payload.AssetSymbol, u.GetStateDB())
 	if err != nil {
 		uflog.Error("unfreeze create new account", "addr", tx.From(), "execAddr",
 			dapp.ExecAddress(string(tx.Execer)), "exec", payload.AssetExec, "symbol", payload.AssetSymbol)
@@ -72,7 +80,7 @@ func (u *Unfreeze) Exec_Withdraw(payload *pty.UnfreezeWithdraw, tx *types.Transa
 		return nil, err
 	}
 
-	acc, err := account.NewAccountDB(cfg, unfreeze.AssetExec, unfreeze.AssetSymbol, u.GetStateDB())
+	acc, err := account.NewAccountDB(cfg,unfreeze.AssetExec, unfreeze.AssetSymbol, u.GetStateDB())
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +105,11 @@ func (u *Unfreeze) Exec_Terminate(payload *pty.UnfreezeTerminate, tx *types.Tran
 	if err != nil {
 		return nil, err
 	}
+	if cfg.IsDappFork(u.GetHeight(), pty.UnfreezeX, pty.ForkIsRevokeX) {
+		if unfreeze.IsRevoke {
+			return nil,pty.ErrUnfreezeNotRevoke
+		}
+	}
 	if tx.From() != unfreeze.Initiator {
 		uflog.Error("unfreeze terminate no privilege", "err", pty.ErrUnfreezeID, "initiator",
 			unfreeze.Initiator, "from", tx.From())
@@ -109,7 +122,7 @@ func (u *Unfreeze) Exec_Terminate(payload *pty.UnfreezeTerminate, tx *types.Tran
 		return nil, err
 	}
 
-	acc, err := account.NewAccountDB(cfg, unfreeze.AssetExec, unfreeze.AssetSymbol, u.GetStateDB())
+	acc, err := account.NewAccountDB(cfg,unfreeze.AssetExec, unfreeze.AssetSymbol, u.GetStateDB())
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +139,7 @@ func (u *Unfreeze) newEntity(payload *pty.UnfreezeCreate, tx *types.Transaction)
 	id := unfreezeID(tx.Hash())
 	unfreeze := &pty.Unfreeze{
 		UnfreezeID:  string(id),
+		//UnfreezeLabel:payload.UnfreezeLabel,
 		StartTime:   payload.StartTime,
 		AssetExec:   payload.AssetExec,
 		AssetSymbol: payload.AssetSymbol,
@@ -134,12 +148,17 @@ func (u *Unfreeze) newEntity(payload *pty.UnfreezeCreate, tx *types.Transaction)
 		Initiator:   tx.From(),
 		Beneficiary: payload.Beneficiary,
 		Means:       payload.Means,
+		//IsRevoke:	payload.IsRevoke,
+	}
+	cfg := u.GetAPI().GetConfig()
+	if cfg.IsDappFork(u.GetHeight(), pty.UnfreezeX, pty.ForkIsRevokeX) {
+		unfreeze.UnfreezeLabel = payload.UnfreezeLabel
+		unfreeze.IsRevoke = payload.IsRevoke
 	}
 	if unfreeze.StartTime == 0 {
 		unfreeze.StartTime = u.GetBlockTime()
 	}
-	cfg := u.GetAPI().GetConfig()
-	means, err := newMeans(cfg, payload.Means, u.GetHeight())
+	means, err := newMeans(cfg,payload.Means, u.GetHeight())
 	if err != nil {
 		return nil, err
 
@@ -183,7 +202,7 @@ func getUnfreezeLog(prev, cur *pty.Unfreeze, ty int32) *types.ReceiptLog {
 // 提取解冻币
 func (u *Unfreeze) withdraw(unfreeze *pty.Unfreeze) (int64, *types.Receipt, error) {
 	cfg := u.GetAPI().GetConfig()
-	means, err := newMeans(cfg, unfreeze.Means, u.GetHeight())
+	means, err := newMeans(cfg,unfreeze.Means, u.GetHeight())
 	if err != nil {
 		return 0, nil, err
 
@@ -214,13 +233,13 @@ func (u *Unfreeze) terminator(unfreeze *pty.Unfreeze) (int64, *types.Receipt, er
 	}
 
 	unfreezeOld := *unfreeze
-	var amount int64
 	cfg := u.GetAPI().GetConfig()
+	var amount int64
 	if cfg.IsDappFork(u.GetHeight(), pty.UnfreezeX, "ForkTerminatePart") {
 		if unfreeze.Terminated {
 			return 0, nil, pty.ErrTerminated
 		}
-		m, err := newMeans(cfg, unfreeze.Means, u.GetHeight())
+		m, err := newMeans(cfg,unfreeze.Means, u.GetHeight())
 		if err != nil {
 			return 0, nil, err
 		}

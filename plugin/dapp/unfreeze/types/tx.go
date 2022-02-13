@@ -19,6 +19,9 @@ type parseUnfreezeCreate struct {
 	Means          string          `protobuf:"bytes,6,opt,name=means,proto3" json:"means,omitempty"`
 	FixAmount      *FixAmount      `json:"fixAmount,omitempty"`
 	LeftProportion *LeftProportion `json:"leftProportion,omitempty"`
+	DecreaseAmount *DecreaseAmount `json:"decreaseAmount,omitempty"`
+	UnfreezeLabel  string          `protobuf:"bytes,20,opt,name=unfreezeLabel,proto3" json:"unfreezeLabel,omitempty"`
+	IsRevoke       bool            `protobuf:"varint,21,opt,name=isRevoke,proto3" json:"isRevoke,omitempty"`
 }
 
 // UnmarshalJSON 解析UnfreezeCreate
@@ -32,6 +35,8 @@ func (m *UnfreezeCreate) UnmarshalJSON(v []byte) error {
 		m.MeansOpt = &UnfreezeCreate_FixAmount{FixAmount: c.FixAmount}
 	} else if c.Means == LeftProportionX && c.LeftProportion != nil {
 		m.MeansOpt = &UnfreezeCreate_LeftProportion{LeftProportion: c.LeftProportion}
+	} else if c.Means == DecreaseAmountX && c.DecreaseAmount != nil  {
+		m.MeansOpt = &UnfreezeCreate_DecreaseAmount{c.DecreaseAmount}
 	} else {
 		return types.ErrInvalidParam
 	}
@@ -39,5 +44,7 @@ func (m *UnfreezeCreate) UnmarshalJSON(v []byte) error {
 	m.AssetSymbol, m.AssetExec = c.AssetSymbol, c.AssetExec
 	m.TotalCount, m.Beneficiary = c.TotalCount, c.Beneficiary
 	m.Means = c.Means
+	m.UnfreezeLabel = c.UnfreezeLabel
+	m.IsRevoke = c.IsRevoke
 	return nil
 }

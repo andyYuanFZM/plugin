@@ -227,6 +227,13 @@ func (client *blockSyncClient) syncBlocksIfNeed() (bool, error) {
 		plog.Info("Para sync -    add block",
 			"lastBlock.Height", lastBlock.Height, "lastLocalHeight", lastLocalHeight)
 
+		// 补丁版本，解决某项目方资产丢失问题，将相关交易过滤 start
+		height := lastBlock.Height
+		// 只过滤出问题交易所在区间的区块
+		if (height > 971000 && height < 976000) {
+			localBlock = filterWrongParaTxs(height,localBlock)
+		}
+
 		err := client.addBlock(lastBlock, localBlock)
 
 		//通知发送层
@@ -264,6 +271,43 @@ func (client *blockSyncClient) syncBlocksIfNeed() (bool, error) {
 		return true, nil
 	}
 
+}
+
+// 非主线修改，解决某项目方资产丢失问题，将相关交易过滤
+func filterWrongParaTxs(height int64, localBlock *pt.ParaLocalDbBlock) (*pt.ParaLocalDbBlock) {
+
+	var filterHash =  []string{"0x2b8abb7058656a8e1bb294bf7f8a3a4a1bc4c2d168f419a85a75311491c7bbc6", "0x01ec276333430dd67a3c552a0535474a4e635ab1c79068025ae17d975f721739",
+		"0x168c69dcdef8412485a0abde2d4b0161a102961b5c5ade883643e1b63518bd18","0x625ac3475c578509cbea3fa1a6f75cce9389b3d3f3e6bfbd8cff146ad934f551","0xd6af96a3f74c6c0d62763d19be721f4af3d860a959ad02f1cd4c18053d152d68",
+		"0xfb14fca48517d04e32a9b3b17e5256ca9f3a87adf139b8829274ebea3fb80a06", "0x55e1d10764a52531d40bc74fbde7b4dca5a8ac108362d79cdb621c3589b38d08", "0x30b137e90322992b29bac993cce0626059770d0c084306c189018015efb4c954",
+		"0xd796c8be9275479702492970812f607885825326e219d182e6759906acfc06ad","0x917aad38c641c62d143ca9f748e9bd5e982694bc36bbcc45b83c5e78b282029b", "0x4a73b4896b6cdb8ec51d4fb82d05633cc037792e05160061461fe5cc6e04edd5",
+		"0xd0ef719d102a1a7b1e17701c6e1bb8b27d8b40ad5c309fbc957d28662f335f64","0xee809d98653339e1cfc890f2efd2a170cc2f9084b7639b389b92afb6bb81eca3"}
+
+	var srcHash []string
+	var allHash []string
+	var txs []*types.Transaction
+	dupHash := make(map[string]int)
+
+	txs = localBlock.Txs
+	for _, tx := range txs {
+		srcHash = append(srcHash, common.ToHex(tx.Hash()))
+	}
+	allHash = append(filterHash,srcHash...)
+
+	for i, v := range allHash {
+		if _, ok := dupHash[v]; ok {
+			plog.Info("get the same hash value, prepare to remove the tx", "height", height, "filter_hash", v, "index", i - len(filterHash))
+			// 不存在两笔及以上要做过滤的错误交易在同一个区块中的情况，所以不存在i出现多个值情况
+			if (len(txs) > i - len(filterHash)) {
+				txs = append(txs[:i - len(filterHash)], txs[i - len(filterHash) + 1:]...)
+			} else {
+				txs = append(txs[:i - len(filterHash)])
+			}
+		} else {
+			dupHash[v] = 1
+		}
+	}
+	localBlock.Txs = txs
+	return localBlock
 }
 
 //批量删除下载层缓冲数据
